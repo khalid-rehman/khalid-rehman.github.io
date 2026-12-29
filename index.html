@@ -1,793 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" class="scroll-smooth"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
+<html lang="en" class="scroll-smooth">
+<head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khalid Rehman | Data Analyst Portfolio</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
-          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
-          colors: {
-            brand: {
-              50: '#eef2ff',
-              100: '#e0e7ff',
-              500: '#4f46e5',
-              600: '#4338ca',
-              700: '#3730a3'
-            }
-          }
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
         }
       }
     };
@@ -797,97 +25,72 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     .glass-nav { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
     .card-hover { transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease; }
     .card-hover:hover { transform: translateY(-3px); }
-    .toast-enter { animation: slideUp 0.25s ease-out forwards; }
-    @keyframes slideUp {
-      from { opacity: 0; transform: translateY(12px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
     .tab-active {
       background-color: #4f46e5;
       color: #ffffff;
       border-color: #4f46e5;
     }
   </style>
-<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Inter, system-ui, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-5{bottom:1.25rem}.right-5{right:1.25rem}.top-0{top:0px}.z-40{z-index:40}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.-mt-3{margin-top:-0.75rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-6{margin-bottom:1.5rem}.mb-8{margin-bottom:2rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-5{margin-top:1.25rem}.mt-6{margin-top:1.5rem}.mb-3{margin-bottom:0.75rem}.mt-3{margin-top:0.75rem}.mt-4{margin-top:1rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-16{height:4rem}.h-2{height:0.5rem}.h-2\.5{height:0.625rem}.h-3\.5{height:0.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-56{height:14rem}.h-8{height:2rem}.h-full{height:100%}.max-h-\[90vh\]{max-height:90vh}.w-10{width:2.5rem}.w-2{width:0.5rem}.w-3\.5{width:0.875rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-8{width:2rem}.w-full{width:100%}.max-w-2xl{max-width:42rem}.max-w-6xl{max-width:72rem}.max-w-\[160px\]{max-width:160px}.max-w-lg{max-width:32rem}.max-w-xl{max-width:36rem}.shrink-0{flex-shrink:0}.cursor-pointer{cursor:pointer}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-10{gap:2.5rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-5{gap:1.25rem}.gap-6{gap:1.5rem}.gap-8{gap:2rem}.gap-3\.5{gap:0.875rem}.gap-x-6{column-gap:1.5rem}.gap-y-2{row-gap:0.5rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.space-y-0\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.125rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.125rem * var(--tw-space-y-reverse))}.self-end{align-self:flex-end}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.scroll-smooth{scroll-behavior:smooth}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-pre-wrap{white-space:pre-wrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-indigo-200{--tw-border-opacity:1;border-color:rgb(199 210 254 / var(--tw-border-opacity, 1))}.border-indigo-200\/70{border-color:rgb(199 210 254 / 0.7)}.border-slate-100{--tw-border-opacity:1;border-color:rgb(241 245 249 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-200\/70{border-color:rgb(226 232 240 / 0.7)}.border-slate-200\/80{border-color:rgb(226 232 240 / 0.8)}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-700\/70{border-color:rgb(51 65 85 / 0.7)}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-amber-50\/90{background-color:rgb(255 251 235 / 0.9)}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-500{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.bg-indigo-100{--tw-bg-opacity:1;background-color:rgb(224 231 255 / var(--tw-bg-opacity, 1))}.bg-indigo-50{--tw-bg-opacity:1;background-color:rgb(238 242 255 / var(--tw-bg-opacity, 1))}.bg-indigo-50\/70{background-color:rgb(238 242 255 / 0.7)}.bg-indigo-600{--tw-bg-opacity:1;background-color:rgb(79 70 229 / var(--tw-bg-opacity, 1))}.bg-sky-50{--tw-bg-opacity:1;background-color:rgb(240 249 255 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-200{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.bg-slate-800\/80{background-color:rgb(30 41 59 / 0.8)}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-950\/60{background-color:rgb(2 6 23 / 0.6)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/85{background-color:rgb(255 255 255 / 0.85)}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-14{padding-top:3.5rem;padding-bottom:3.5rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-8{padding-top:2rem;padding-bottom:2rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.pl-5{padding-left:1.25rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.pt-4{padding-top:1rem}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-600{--tw-text-opacity:1;color:rgb(5 150 105 / var(--tw-text-opacity, 1))}.text-indigo-600{--tw-text-opacity:1;color:rgb(79 70 229 / var(--tw-text-opacity, 1))}.text-indigo-700{--tw-text-opacity:1;color:rgb(67 56 202 / var(--tw-text-opacity, 1))}.text-sky-600{--tw-text-opacity:1;color:rgb(2 132 199 / var(--tw-text-opacity, 1))}.text-slate-100{--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.duration-300{transition-duration:300ms}.hover\:border-indigo-400:hover{--tw-border-opacity:1;border-color:rgb(129 140 248 / var(--tw-border-opacity, 1))}.hover\:border-indigo-300:hover{--tw-border-opacity:1;border-color:rgb(165 180 252 / var(--tw-border-opacity, 1))}.hover\:bg-indigo-100:hover{--tw-bg-opacity:1;background-color:rgb(224 231 255 / var(--tw-bg-opacity, 1))}.hover\:bg-indigo-700:hover{--tw-bg-opacity:1;background-color:rgb(67 56 202 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-800:hover{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.hover\:text-indigo-600:hover{--tw-text-opacity:1;color:rgb(79 70 229 / var(--tw-text-opacity, 1))}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-indigo-500:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(99 102 241 / var(--tw-ring-opacity, 1))}.dark\:block:is(.dark *){display:block}.dark\:hidden:is(.dark *){display:none}.dark\:border-amber-900\/60:is(.dark *){border-color:rgb(120 53 15 / 0.6)}.dark\:border-indigo-800:is(.dark *){--tw-border-opacity:1;border-color:rgb(55 48 163 / var(--tw-border-opacity, 1))}.dark\:border-indigo-800\/70:is(.dark *){border-color:rgb(55 48 163 / 0.7)}.dark\:border-slate-700:is(.dark *){--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.dark\:border-slate-800:is(.dark *){--tw-border-opacity:1;border-color:rgb(30 41 59 / var(--tw-border-opacity, 1))}.dark\:border-slate-800\/80:is(.dark *){border-color:rgb(30 41 59 / 0.8)}.dark\:bg-slate-950:is(.dark *){--tw-bg-opacity:1;background-color:rgb(2 6 23 / var(--tw-bg-opacity, 1))}.dark\:bg-amber-900\/50:is(.dark *){background-color:rgb(120 53 15 / 0.5)}.dark\:bg-amber-950\/30:is(.dark *){background-color:rgb(69 26 3 / 0.3)}.dark\:bg-amber-950\/60:is(.dark *){background-color:rgb(69 26 3 / 0.6)}.dark\:bg-emerald-950\/60:is(.dark *){background-color:rgb(2 44 34 / 0.6)}.dark\:bg-indigo-950:is(.dark *){--tw-bg-opacity:1;background-color:rgb(30 27 75 / var(--tw-bg-opacity, 1))}.dark\:bg-indigo-950\/40:is(.dark *){background-color:rgb(30 27 75 / 0.4)}.dark\:bg-indigo-950\/60:is(.dark *){background-color:rgb(30 27 75 / 0.6)}.dark\:bg-sky-950\/60:is(.dark *){background-color:rgb(8 47 73 / 0.6)}.dark\:bg-slate-800:is(.dark *){--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.dark\:bg-slate-900:is(.dark *){--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.dark\:bg-slate-950\/85:is(.dark *){background-color:rgb(2 6 23 / 0.85)}.dark\:bg-white:is(.dark *){--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.dark\:bg-indigo-950\/70:is(.dark *){background-color:rgb(30 27 75 / 0.7)}.dark\:text-slate-100:is(.dark *){--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.dark\:text-amber-200:is(.dark *){--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.dark\:text-amber-300:is(.dark *){--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.dark\:text-amber-400:is(.dark *){--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.dark\:text-emerald-400:is(.dark *){--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.dark\:text-indigo-300:is(.dark *){--tw-text-opacity:1;color:rgb(165 180 252 / var(--tw-text-opacity, 1))}.dark\:text-indigo-400:is(.dark *){--tw-text-opacity:1;color:rgb(129 140 248 / var(--tw-text-opacity, 1))}.dark\:text-sky-400:is(.dark *){--tw-text-opacity:1;color:rgb(56 189 248 / var(--tw-text-opacity, 1))}.dark\:text-slate-200:is(.dark *){--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.dark\:text-slate-300:is(.dark *){--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.dark\:text-slate-400:is(.dark *){--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.dark\:text-slate-900:is(.dark *){--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.dark\:text-white:is(.dark *){--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.dark\:hover\:border-indigo-700:hover:is(.dark *){--tw-border-opacity:1;border-color:rgb(67 56 202 / var(--tw-border-opacity, 1))}.dark\:hover\:bg-indigo-900\/60:hover:is(.dark *){background-color:rgb(49 46 129 / 0.6)}.dark\:hover\:bg-slate-200:hover:is(.dark *){--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.dark\:hover\:bg-slate-800:hover:is(.dark *){--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.dark\:hover\:bg-slate-900:hover:is(.dark *){--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.dark\:hover\:text-indigo-400:hover:is(.dark *){--tw-text-opacity:1;color:rgb(129 140 248 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:max-w-none{max-width:none}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-end{align-items:flex-end}.sm\:items-center{align-items:center}.sm\:self-center{align-self:center}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:py-20{padding-top:5rem;padding-bottom:5rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-5xl{font-size:3rem;line-height:1}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}}@media (min-width: 768px){.md\:flex{display:flex}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:col-span-5{grid-column:span 5 / span 5}.lg\:col-span-7{grid-column:span 7 / span 7}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}}</style></head>
+</head>
 <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200">
 
-  <!-- Sticky Navigation -->
+  <!-- Navigation -->
   <header class="sticky top-0 z-40 glass-nav bg-white/85 dark:bg-slate-950/85 border-b border-slate-200/80 dark:border-slate-800/80">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
       <a href="#top" class="flex items-center gap-2.5 font-bold text-slate-900 dark:text-white tracking-tight shrink-0">
-        <span id="nav-initials" class="w-8 h-8 rounded-lg bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center">KR</span>
-        <span id="nav-name" class="text-sm sm:text-base truncate max-w-[160px] sm:max-w-none">Khalid Rehman</span>
+        <span class="w-8 h-8 rounded-lg bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center">KR</span>
+        <span class="text-sm sm:text-base">Khalid Rehman</span>
       </a>
 
       <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
         <a href="#projects" class="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">Projects</a>
         <a href="#skills" class="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">Skills</a>
-        <a href="#github-kit" class="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">GitHub README</a>
-        <a href="#deploy" class="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">Deploy Checklist</a>
+        <a href="#about" class="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">About</a>
       </nav>
 
       <div class="flex items-center gap-2 shrink-0">
-        <button id="theme-toggle" type="button" aria-label="Toggle dark mode" class="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="moon" class="lucide lucide-moon w-4 h-4 dark:hidden"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sun" class="lucide lucide-sun w-4 h-4 hidden dark:block"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>
+        <button id="theme-toggle" type="button" aria-label="Toggle dark mode"
+          class="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors">
+          <i data-lucide="moon" class="w-4 h-4 dark:hidden"></i>
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
         </button>
-        <button id="open-customizer" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sliders-horizontal" class="lucide lucide-sliders-horizontal w-3.5 h-3.5"><line x1="21" x2="14" y1="4" y2="4"></line><line x1="10" x2="3" y1="4" y2="4"></line><line x1="21" x2="12" y1="12" y2="12"></line><line x1="8" x2="3" y1="12" y2="12"></line><line x1="21" x2="16" y1="20" y2="20"></line><line x1="12" x2="3" y1="20" y2="20"></line><line x1="14" x2="14" y1="2" y2="6"></line><line x1="8" x2="8" y1="10" y2="14"></line><line x1="16" x2="16" y1="18" y2="22"></line></svg>
-          <span>Customize</span>
-        </button>
+        <a href="https://github.com/khalid-rehman" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs sm:text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors">
+          <i data-lucide="github" class="w-4 h-4"></i>
+          <span>GitHub</span>
+        </a>
       </div>
     </div>
   </header>
 
   <main id="top" class="max-w-6xl mx-auto px-4 sm:px-6">
 
-    <!-- Honest Setup Banner -->
-    <div id="setup-banner" class="mt-6 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="flex items-start gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="info" class="lucide lucide-info w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
-        <p><strong>Template ready for your real details:</strong> Replace bracketed fields via <strong>Customize</strong>, swap the sample business-case projects for your actual work, and export <code class="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-xs">index.html</code> to host free on GitHub Pages.</p>
-      </div>
-      <button id="dismiss-banner" type="button" class="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline self-end sm:self-center shrink-0">Dismiss</button>
-    </div>
-
-    <!-- Hero Section (Passes the 7.4-Second Recruiter Test) -->
-    <section class="py-14 sm:py-20 grid lg:grid-cols-12 gap-10 items-center">
+    <!-- Hero Section -->
+    <section class="py-16 sm:py-24 grid lg:grid-cols-12 gap-10 items-center">
       <div class="lg:col-span-7 space-y-6">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
           <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span id="hero-status">Data Analytics Portfolio • Open to Opportunities</span>
+          <span>Aspiring Data Analyst &bull; Islamabad, Pakistan</span>
         </div>
 
-        <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight text-slate-900 dark:text-white">
-          Hi, I'm <span id="hero-name" class="text-indigo-600 dark:text-indigo-400">Khalid Rehman</span>.<br>
+        <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight text-slate-900 dark:text-white">
+          Hi, I'm <span class="text-indigo-600 dark:text-indigo-400">Khalid Rehman</span>.<br>
           I turn messy data into clear business decisions.
         </h1>
 
-        <p id="hero-bio" class="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">Aspiring Data Analyst skilled in SQL, Excel, Python, and Power BI / Tableau. Focused on real-world business problems, clean analytical workflows, and clear recommendations stakeholders can act on.</p>
+        <p class="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+          Building practical analytics projects with Excel, SQL, Power BI, and Python. Focused on understanding real business problems, writing clean formulas and queries, and communicating clear takeaways.
+        </p>
 
         <div class="flex flex-wrap items-center gap-3 pt-1">
-          <a href="#projects" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors">
+          <a href="#projects" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors">
             <span>View Projects</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="arrow-down" class="lucide lucide-arrow-down w-4 h-4"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
+            <i data-lucide="arrow-down" class="w-4 h-4"></i>
           </a>
-          <a id="hero-github-link" href="https://github.com/khalid-rehman" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="github" class="lucide lucide-github w-4 h-4"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"></path><path d="M9 18c-4.51 2-5-2-7-2"></path></svg>
-            <span id="hero-github-label">github.com/khalid-rehman</span>
-          </a>
-          <button id="download-html-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-sm font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="download" class="lucide lucide-download w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" x2="12" y1="15" y2="3"></line></svg>
-            <span>Download index.html</span>
-          </button>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm text-slate-500 dark:text-slate-400 pt-2">
-          <span class="inline-flex items-center gap-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="map-pin" class="lucide lucide-map-pin w-4 h-4"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg>
-            <span id="hero-location">Islamabad, Pakistan</span>
-          </span>
-          <a id="hero-email-link" href="mailto:khalidrehman392@gmail.com" class="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400" target="_blank" rel="noopener noreferrer">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="mail" class="lucide lucide-mail w-4 h-4"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg>
-            <span id="hero-email">khalidrehman392@gmail.com</span>
+          <a href="https://github.com/khalid-rehman/coffee-shop-sales-analysis" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors">
+            <i data-lucide="folder-git-2" class="w-4 h-4"></i>
+            <span>Latest Project Repo</span>
           </a>
         </div>
       </div>
@@ -897,28 +100,28 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg p-6 space-y-5">
           <div class="flex items-center justify-between">
             <div>
-              <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Skill Mix Overview</p>
-              <h2 class="text-base font-bold text-slate-900 dark:text-white mt-0.5">Core Analytics Stack</h2>
+              <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Latest Project Snapshot</p>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white mt-0.5">Coffee Shop Profit by Branch</h2>
             </div>
-            <span class="text-xs font-medium px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Sample</span>
+            <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">Q4 2026</span>
           </div>
 
           <div class="relative h-56 w-full">
-            <canvas id="skillsRadarChart" width="1044" height="280" style="display: block; box-sizing: border-box; height: 224px; width: 835px;"></canvas>
+            <canvas id="heroBranchChart"></canvas>
           </div>
 
-          <div class="grid grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+          <div class="grid grid-cols-3 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-center">
             <div>
-              <p class="text-lg font-extrabold text-slate-900 dark:text-white">4</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Project Slots</p>
+              <p class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">120</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Orders Analyzed</p>
             </div>
             <div>
-              <p class="text-lg font-extrabold text-slate-900 dark:text-white">4</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Core Tools</p>
+              <p class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">91.3k</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">PKR Revenue</p>
             </div>
             <div>
-              <p class="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">100%</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Pages Ready</p>
+              <p class="text-base sm:text-lg font-extrabold text-indigo-600 dark:text-indigo-400">58.7%</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Gross Margin</p>
             </div>
           </div>
         </div>
@@ -926,304 +129,98 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     </section>
 
     <!-- Projects Section -->
-    <section id="projects" class="py-14 border-t border-slate-200 dark:border-slate-800">
+    <section id="projects" class="py-16 border-t border-slate-200 dark:border-slate-800">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
         <div>
-          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Case Studies</p>
-          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mt-1">Featured Data Projects</h2>
+          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Portfolio</p>
+          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mt-1">Projects &amp; Learning Roadmap</h2>
           <p class="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-xl">
-            Structured around real business problems, methodology, key insights, and actionable recommendations. Replace these templates with your own completed analyses before submitting.
+            Completed work comes first, followed by the SQL, Power BI, and Python projects I am actively building next.
           </p>
         </div>
 
-        <!-- Filter Buttons -->
         <div id="project-filters" class="flex flex-wrap gap-2">
           <button type="button" data-filter="All" class="filter-btn tab-active px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 transition-colors">All</button>
+          <button type="button" data-filter="Excel" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 transition-colors">Excel</button>
           <button type="button" data-filter="SQL" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 transition-colors">SQL</button>
           <button type="button" data-filter="Power BI" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 transition-colors">Power BI</button>
           <button type="button" data-filter="Python" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 transition-colors">Python</button>
-          <button type="button" data-filter="Excel" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 transition-colors">Excel</button>
         </div>
       </div>
 
-      <div id="projects-grid" class="grid md:grid-cols-2 gap-6">
-        <article class="card-hover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">SQL</span>
-              <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Planned / Coming Soon</span>
-            </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white">Retail Sales &amp; Margin Analysis (SQL)</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Template Case Study • PostgreSQL / SQL Server</p>
-            <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">Regional management noticed revenue growing while net margin dipped, and needed to pinpoint which product categories and discounts were driving margin erosion.</p>
-            <div class="flex flex-wrap gap-1.5 mt-4">
-              <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">SQL</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">CTEs</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Window Functions</span>
-            </div>
-          </div>
-          <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <button type="button" data-project-id="retail-sql" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
-              <span>View Case Study</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="arrow-up-right" class="lucide lucide-arrow-up-right w-4 h-4"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>
-            </button>
-            <span class="text-xs text-slate-400">SQL → Insight</span>
-          </div>
-        </article>
-      
-        <article class="card-hover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">Power BI</span>
-              <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Planned / Coming Soon</span>
-            </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white">Executive Sales Operations Dashboard</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Template Case Study • Power BI &amp; DAX</p>
-            <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">Leadership relied on static weekly spreadsheets to monitor sales targets, order fulfillment delays, and customer retention.</p>
-            <div class="flex flex-wrap gap-1.5 mt-4">
-              <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Power BI</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">DAX</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Data Modeling</span>
-            </div>
-          </div>
-          <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <button type="button" data-project-id="sales-powerbi" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
-              <span>View Case Study</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="arrow-up-right" class="lucide lucide-arrow-up-right w-4 h-4"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>
-            </button>
-            <span class="text-xs text-slate-400">SQL → Insight</span>
-          </div>
-        </article>
-      
-        <article class="card-hover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">Python</span>
-              <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Planned / Coming Soon</span>
-            </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white">Customer Segmentation &amp; Retention EDA</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Template Case Study • Python (Pandas &amp; Matplotlib)</p>
-            <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">Marketing sent identical promotional emails to the entire customer base, resulting in uneven open rates and wasted spend.</p>
-            <div class="flex flex-wrap gap-1.5 mt-4">
-              <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Python</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Pandas</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">EDA</span>
-            </div>
-          </div>
-          <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <button type="button" data-project-id="customer-python" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
-              <span>View Case Study</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="arrow-up-right" class="lucide lucide-arrow-up-right w-4 h-4"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>
-            </button>
-            <span class="text-xs text-slate-400">SQL → Insight</span>
-          </div>
-        </article>
-      
-        <article class="card-hover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">Excel</span>
-              <span class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Completed (Practice Data)</span>
-            </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white">Coffee Shop Sales &amp; Margin Analysis (Excel)</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Completed Practice Project • Simulated 120-Order Dataset (Q4 2026)</p>
-            <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">Analyze Q4 2026 sales across Blue Area, F-7 Markaz, and DHA Phase 2 branches to identify top performers, category margins, and discount impact.</p>
-            <div class="flex flex-wrap gap-1.5 mt-4">
-              <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Excel</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Formulas</span><span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Charts</span>
-            </div>
-          </div>
-          <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <button type="button" data-project-id="budget-excel" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
-              <span>View Case Study</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="arrow-up-right" class="lucide lucide-arrow-up-right w-4 h-4"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>
-            </button>
-            <span class="text-xs text-slate-400">SQL → Insight</span>
-          </div>
-        </article>
-      </div>
+      <div id="projects-grid" class="grid md:grid-cols-2 gap-6"></div>
     </section>
 
-    <!-- Skills & Workflow Section -->
-    <section id="skills" class="py-14 border-t border-slate-200 dark:border-slate-800">
+    <!-- Skills Section -->
+    <section id="skills" class="py-16 border-t border-slate-200 dark:border-slate-800">
       <div class="mb-8">
         <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Toolkit</p>
-        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mt-1">Technical Skills &amp; Workflow</h2>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mt-1">Technical Skills</h2>
       </div>
 
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <div class="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="database" class="lucide lucide-database w-5 h-5"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5V19A9 3 0 0 0 21 19V5"></path><path d="M3 12A9 3 0 0 0 21 12"></path></svg>
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <i data-lucide="table" class="w-5 h-5"></i>
           </div>
-          <h3 class="font-bold text-slate-900 dark:text-white">SQL &amp; Databases</h3>
-          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Joins, CTEs, window functions, schema design, data cleaning, and KPI querying (PostgreSQL / MySQL / SQL Server).</p>
+          <h3 class="font-bold text-slate-900 dark:text-white">Excel &amp; Spreadsheets</h3>
+          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Calculated columns, SUMIF / COUNTIF / AVERAGEIF formulas, Pivot Tables, KPI summary sheets, and charts.</p>
         </div>
 
         <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="table" class="lucide lucide-table w-5 h-5"><path d="M12 3v18"></path><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M3 15h18"></path></svg>
+          <div class="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <i data-lucide="database" class="w-5 h-5"></i>
           </div>
-          <h3 class="font-bold text-slate-900 dark:text-white">Excel &amp; Spreadsheets</h3>
-          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Pivot tables, XLOOKUP, Power Query, conditional formatting, data validation, and executive summary dashboards.</p>
+          <h3 class="font-bold text-slate-900 dark:text-white">SQL &amp; Databases</h3>
+          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Currently practicing joins, aggregations, CTEs, window functions, and structured data querying.</p>
         </div>
 
         <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
           <div class="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="bar-chart-3" class="lucide lucide-bar-chart-3 w-5 h-5"><path d="M3 3v16a2 2 0 0 0 2 2h16"></path><path d="M18 17V9"></path><path d="M13 17V5"></path><path d="M8 17v-3"></path></svg>
+            <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
           </div>
-          <h3 class="font-bold text-slate-900 dark:text-white">BI &amp; Visualization</h3>
-          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Power BI (DAX, data modeling), Tableau dashboards, storytelling with charts, and clear executive takeaways.</p>
+          <h3 class="font-bold text-slate-900 dark:text-white">Power BI &amp; Dashboards</h3>
+          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Learning interactive dashboard design, data modeling, DAX measures, and visual storytelling.</p>
         </div>
 
         <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
           <div class="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="code-2" class="lucide lucide-code-2 w-5 h-5"><path d="m18 16 4-4-4-4"></path><path d="m6 8-4 4 4 4"></path><path d="m14.5 4-5 16"></path></svg>
+            <i data-lucide="code-2" class="w-5 h-5"></i>
           </div>
           <h3 class="font-bold text-slate-900 dark:text-white">Python &amp; GitHub</h3>
-          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Pandas, NumPy, Matplotlib/Seaborn for exploratory data analysis, Jupyter notebooks, Git, and GitHub Pages.</p>
+          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">Exploring Pandas, Matplotlib, reproducible project documentation, and version control on GitHub.</p>
         </div>
       </div>
     </section>
 
-    <!-- GitHub Profile README Generator -->
-    <section id="github-kit" class="py-14 border-t border-slate-200 dark:border-slate-800">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-        <div>
-          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">GitHub Profile Setup</p>
-          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mt-1">Ready-to-Use Profile README.md</h2>
-          <p class="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Create a public repo named exactly matching your GitHub username, add this as <code class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-xs">README.md</code>, and it appears directly on your profile.
+    <!-- About Section -->
+    <section id="about" class="py-16 border-t border-slate-200 dark:border-slate-800">
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div class="space-y-2 max-w-2xl">
+          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">About</p>
+          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Always learning, building in public</h2>
+          <p class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            I’m Khalid Rehman, an aspiring Data Analyst based in Islamabad, Pakistan. This portfolio documents my hands-on projects honestly as I grow from Excel foundations into SQL, Power BI, and Python. Explore my code, datasets, and charts directly on GitHub.
           </p>
         </div>
-        <button id="copy-readme-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shrink-0 transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="copy" class="lucide lucide-copy w-4 h-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>
-          <span>Copy README.md</span>
-        </button>
-      </div>
-
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 overflow-hidden shadow-sm">
-        <div class="flex items-center justify-between px-4 py-2.5 bg-slate-800/80 border-b border-slate-700/70 text-xs font-mono text-slate-300">
-          <span id="readme-path">khalid-rehman/khalid-rehman/README.md</span>
-          <span class="text-emerald-400">Auto-synced with Customize</span>
-        </div>
-        <pre id="readme-preview" class="p-5 text-xs sm:text-sm font-mono leading-relaxed overflow-x-auto whitespace-pre-wrap"># Hi, I'm Khalid Rehman
-
-**Aspiring Data Analyst** | Based in Islamabad, Pakistan
-
-I analyze messy real-world datasets using **SQL, Excel, Python, and Power BI / Tableau** to uncover clear, actionable business insights.
-
----
-
-### Core Skills
-- **Querying &amp; Databases:** SQL (Joins, CTEs, Window Functions, PostgreSQL / MySQL)
-- **Spreadsheets:** Microsoft Excel (Power Query, Pivot Tables, XLOOKUP, Dashboards)
-- **BI &amp; Visualization:** Power BI (DAX, Star Schema), Tableau
-- **Programming:** Python (Pandas, NumPy, Matplotlib, Seaborn)
-
-### Featured Portfolio Projects
-1. **[Retail Sales &amp; Margin Analysis (SQL)](https://github.com/khalid-rehman)** — Identified margin drivers using CTEs and window functions. *(Replace with your real repo link)*
-2. **[Executive Sales Operations Dashboard (Power BI)](https://github.com/khalid-rehman)** — Interactive KPI tracker modeled on a star schema. *(Replace with your real repo link)*
-3. **[Customer Segmentation &amp; Retention EDA (Python)](https://github.com/khalid-rehman)** — RFM segmentation workflow in Jupyter Notebook. *(Replace with your real repo link)*
-1. **[Coffee Shop Sales &amp; Margin Analysis (Excel)](https://github.com/khalid-rehman/coffee-shop-sales-analysis)** — Q4 2026 simulated 120-order analysis using live formulas, KPI summary tables, and charts (PKR 91,258 net revenue, 58.7% margin).
-
-### Connect With Me
-- Portfolio Website: https://khalid-rehman.github.io/
-- LinkedIn: https://www.linkedin.com/
-- Email: khalidrehman392@gmail.com
-</pre>
-      </div>
-    </section>
-
-    <!-- GitHub Pages Deployment & Assignment Submission Checklist -->
-    <section id="deploy" class="py-14 border-t border-slate-200 dark:border-slate-800">
-      <div class="grid lg:grid-cols-12 gap-8 items-start">
-        <div class="lg:col-span-5 space-y-3">
-          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Assignment Submission</p>
-          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">GitHub Pages Launch Checklist</h2>
-          <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Follow these steps to honestly complete Weekly Assignment #5 with your own real GitHub account and live portfolio link for Ilsa Qadri.
-          </p>
-
-          <div class="pt-3">
-            <div class="flex items-center justify-between text-xs font-semibold mb-1.5">
-              <span class="text-slate-700 dark:text-slate-300">Completion Progress</span>
-              <span id="checklist-progress-label" class="text-indigo-600 dark:text-indigo-400">0 / 6 done</span>
-            </div>
-            <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-              <div id="checklist-progress-bar" class="h-full bg-indigo-600 transition-all duration-300" style="width: 0%;"></div>
-            </div>
-          </div>
-
-          <div class="mt-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 text-xs">
-            <p class="font-semibold text-slate-900 dark:text-white">Your Final Submission Links:</p>
-            <div class="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
-              <span class="truncate font-mono" id="sub-github-url">https://github.com/khalid-rehman</span>
-              <button type="button" data-copy-target="sub-github-url" class="copy-mini text-indigo-600 dark:text-indigo-400 font-semibold hover:underline shrink-0">Copy</button>
-            </div>
-            <div class="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
-              <span class="truncate font-mono" id="sub-portfolio-url">https://khalid-rehman.github.io/</span>
-              <button type="button" data-copy-target="sub-portfolio-url" class="copy-mini text-indigo-600 dark:text-indigo-400 font-semibold hover:underline shrink-0">Copy</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="lg:col-span-7">
-          <div id="checklist-container" class="space-y-3">
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c1" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">1. Create or sign into your real GitHub account</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Pick a clean, professional username (e.g., firstname-data or firstnamelastname).</p>
-            </div>
-          </label>
-        
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c2" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">2. Set up your GitHub Profile README</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Create a public repository named exactly like your username and paste the README.md above.</p>
-            </div>
-          </label>
-        
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c3" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">3. Personalize &amp; download index.html</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Click Customize, enter your real details, and click Download index.html.</p>
-            </div>
-          </label>
-        
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c4" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">4. Replace sample projects with your real work</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Add your real SQL, Excel, Python, or Power BI repos with screenshots and clear READMEs.</p>
-            </div>
-          </label>
-        
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c5" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">5. Publish free on GitHub Pages</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Create a public repo named <your-username>.github.io, upload index.html, and enable Pages under Settings → Pages.</your-username></p>
-            </div>
-          </label>
-        
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700">
-            <input type="checkbox" data-check-id="c6" class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">6. Submit both real links to Ilsa Qadri</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Test both URLs in an incognito tab first, then paste your GitHub profile and live portfolio links into the assignment submission.</p>
-            </div>
-          </label>
-        </div>
+        <div class="flex flex-wrap gap-3 shrink-0">
+          <a href="https://github.com/khalid-rehman" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors">
+            <i data-lucide="github" class="w-4 h-4"></i>
+            <span>Visit GitHub Profile</span>
+          </a>
         </div>
       </div>
     </section>
 
   </main>
 
-  <footer class="border-t border-slate-200 dark:border-slate-800 py-8 mt-6">
+  <footer class="border-t border-slate-200 dark:border-slate-800 py-8 mt-4">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-      <p>© <span id="footer-year">2026</span> <span id="footer-name">Khalid Rehman</span> • Data Analyst Portfolio</p>
-      <div class="flex items-center gap-4">
-        <a id="footer-github" href="https://github.com/khalid-rehman" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 dark:hover:text-indigo-400">GitHub</a>
-        <a id="footer-linkedin" href="https://www.linkedin.com/" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 dark:hover:text-indigo-400">LinkedIn</a>
-        <a id="footer-email" href="mailto:khalidrehman392@gmail.com" class="hover:text-indigo-600 dark:hover:text-indigo-400" target="_blank" rel="noopener noreferrer">Email</a>
+      <p>&copy; <span id="footer-year">2026</span> Khalid Rehman &bull; Data Analyst Portfolio</p>
+      <div class="flex items-center gap-5">
+        <a href="https://github.com/khalid-rehman" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 dark:hover:text-indigo-400">GitHub</a>
+        <a href="https://github.com/khalid-rehman/coffee-shop-sales-analysis" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 dark:hover:text-indigo-400">Coffee Shop Project</a>
       </div>
     </div>
   </footer>
@@ -1233,449 +230,279 @@ I analyze messy real-world datasets using **SQL, Excel, Python, and Power BI / T
     <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 relative">
       <div class="flex items-start justify-between gap-4">
         <div>
-          <span id="modal-badge" class="inline-block text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300"></span>
+          <span id="modal-badge" class="inline-block text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full"></span>
           <h3 id="modal-title" class="text-xl font-extrabold text-slate-900 dark:text-white mt-2"></h3>
           <p id="modal-subtitle" class="text-xs text-slate-500 dark:text-slate-400 mt-1"></p>
         </div>
         <button id="close-project-modal" type="button" aria-label="Close modal" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+          <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
 
-      <div class="relative h-56 w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3">
+      <div id="modal-chart-wrap" class="relative h-56 w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3">
         <canvas id="modalChart"></canvas>
       </div>
-      <p class="text-[11px] text-slate-500 dark:text-slate-400 -mt-3">Illustrative template chart — replace with your actual project dataset metrics and screenshot.</p>
+      <p id="modal-chart-note" class="text-[11px] text-slate-500 dark:text-slate-400 -mt-3"></p>
 
       <div class="space-y-4 text-sm leading-relaxed">
         <div>
-          <h4 class="font-bold text-slate-900 dark:text-white">Business Problem</h4>
+          <h4 class="font-bold text-slate-900 dark:text-white">Business Goal</h4>
           <p id="modal-problem" class="text-slate-600 dark:text-slate-300 mt-0.5"></p>
         </div>
         <div>
           <h4 class="font-bold text-slate-900 dark:text-white">Approach &amp; Tools</h4>
           <p id="modal-approach" class="text-slate-600 dark:text-slate-300 mt-0.5"></p>
         </div>
-        <div>
-          <h4 class="font-bold text-slate-900 dark:text-white">Key Findings (Template Example)</h4>
+        <div id="modal-findings-wrap">
+          <h4 class="font-bold text-slate-900 dark:text-white">Key Findings</h4>
           <ul id="modal-findings" class="list-disc pl-5 text-slate-600 dark:text-slate-300 space-y-1 mt-1"></ul>
         </div>
-        <div>
-          <h4 class="font-bold text-slate-900 dark:text-white">Actionable Recommendations</h4>
+        <div id="modal-rec-wrap">
+          <h4 class="font-bold text-slate-900 dark:text-white">Recommendations</h4>
           <p id="modal-rec" class="text-slate-600 dark:text-slate-300 mt-0.5"></p>
         </div>
       </div>
 
       <div class="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-        <span class="text-xs text-slate-500 dark:text-slate-400">Add your GitHub repo link before publishing</span>
-        <button id="close-project-modal-btn" type="button" class="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">Close</button>
+        <a id="modal-repo-link" href="#" target="_blank" rel="noopener noreferrer"
+          class="hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">
+          <i data-lucide="github" class="w-4 h-4"></i>
+          <span>Open GitHub Repository</span>
+        </a>
+        <span id="modal-upcoming-note" class="hidden text-xs text-amber-600 dark:text-amber-400 font-medium">In progress — repo link coming soon</span>
+        <button id="close-project-modal-btn" type="button" class="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold ml-auto">Close</button>
       </div>
     </div>
   </div>
-
-  <!-- Customize Profile Drawer Modal -->
-  <div id="customizer-modal" class="fixed inset-0 z-50 items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 hidden">
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Customize Your Portfolio</h3>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Updates the page, submission links, README.md, and downloaded file.</p>
-        </div>
-        <button id="close-customizer" type="button" aria-label="Close customizer" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-        </button>
-      </div>
-
-      <form id="customizer-form" class="space-y-4 text-sm">
-        <div>
-          <label for="input-name" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name</label>
-          <input id="input-name" type="text" placeholder="e.g. Ayesha Khan" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="input-github" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">GitHub Username</label>
-            <input id="input-github" type="text" placeholder="e.g. ayesha-data" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <div>
-            <label for="input-location" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">City, Country</label>
-            <input id="input-location" type="text" placeholder="e.g. Islamabad, Pakistan" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="input-email" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email Address</label>
-            <input id="input-email" type="email" placeholder="you@example.com" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <div>
-            <label for="input-linkedin" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">LinkedIn URL</label>
-            <input id="input-linkedin" type="url" placeholder="https://linkedin.com/in/..." class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-        </div>
-        <div>
-          <label for="input-bio" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Short Bio</label>
-          <textarea id="input-bio" rows="3" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
-        </div>
-        <div class="flex items-center justify-end gap-2 pt-2">
-          <button id="reset-profile-btn" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">Reset</button>
-          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Apply Changes</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Toast Notification -->
-  <div id="toast" class="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-lg toast-enter hidden">Portfolio &amp; README.md updated!</div>
 
   <script>
-    const defaultProfile = {
-      name: 'Khalid Rehman',
-      username: 'khalid-rehman',
-      location: '[Your City, Country]',
-      email: 'your.email@example.com',
-      linkedin: 'https://www.linkedin.com/',
-      bio: 'Aspiring Data Analyst skilled in SQL, Excel, Python, and Power BI / Tableau. Focused on real-world business problems, clean analytical workflows, and clear recommendations stakeholders can act on.'
-    };
-
     const projects = [
       {
-        id: 'retail-sql',
-        category: 'SQL',
-        title: 'Retail Sales & Margin Analysis (SQL)',
-        subtitle: 'Template Case Study • PostgreSQL / SQL Server',
-        tags: ['SQL', 'CTEs', 'Window Functions'],
-        problem: 'Regional management noticed revenue growing while net margin dipped, and needed to pinpoint which product categories and discounts were driving margin erosion.',
-        approach: 'Cleaned transaction tables with SQL, built reusable CTEs for monthly cohorts, and ranked store/category profitability using window functions.',
+        id: 'coffee-excel',
+        status: 'completed',
+        category: 'Excel',
+        title: 'Coffee Shop Sales & Margin Analysis',
+        subtitle: 'Completed Practice Project • Simulated 120-Order Dataset (Q4 2026)',
+        tags: ['Excel', 'Formulas', 'KPI Charts'],
+        repoUrl: 'https://github.com/khalid-rehman/coffee-shop-sales-analysis',
+        problem: 'Analyze Q4 2026 sales across three Islamabad branches (Blue Area, F-7 Markaz, and DHA Phase 2) to compare branch profitability, category margins, and discount impact.',
+        approach: 'Built live calculated columns (net revenue, total cost, gross profit, margin %) on 120 orders, then created dynamic Summary KPI tables using COUNTIF, SUMIF, and AVERAGEIF formulas with embedded bar charts.',
         findings: [
-          'Illustrative template: Heavy discounting on low-margin SKUs reduced quarterly profit share.',
-          'Illustrative template: Top 20% of products generated the majority of net contribution.',
-          'Illustrative template: Weekend promotions performed differently across regions.'
+          'Overall Q4: 120 orders (213 units sold) generated PKR 91,258 in net revenue and PKR 53,603 in gross profit (58.7% overall margin).',
+          'Branch comparison: Blue Area led total profit (PKR 22,475; 48 orders), F-7 Markaz achieved the highest margin (60.0%; PKR 18,342 profit), and DHA Phase 2 generated PKR 12,786 profit (30 orders).',
+          'Category & discounts: Tea earned the highest margin (66.5%), while Bakery was lowest (47.8%)—dropping to 45.7% at DHA Phase 2 with a 10.0% average discount.',
+          'Payment mix: Cash 49.2% (59 orders), Card 26.7% (32 orders), Digital Wallet 24.2% (29 orders).'
         ],
-        rec: 'Cap automatic discounts on thin-margin categories, shift promotions toward bundled high-margin items, and track weekly net margin alongside revenue.',
+        rec: 'Cap standalone Bakery discounts by bundling them with high-margin Coffee or Tea, test targeted morning bundles at DHA Phase 2, and track gross profit alongside top-line revenue.',
         chartType: 'bar',
-        chartLabels: ['North', 'South', 'East', 'West'],
-        chartLabel: 'Illustrative Net Margin %',
-        chartData: [18.2, 11.4, 15.8, 9.6]
+        chartLabels: ['Coffee', 'Tea', 'Cold Drinks', 'Bakery'],
+        chartLabel: 'Gross Margin % by Category',
+        chartData: [61.2, 66.5, 60.9, 47.8],
+        chartNote: 'Based on the 120-order Q4 2026 simulated practice dataset in coffee_shop_sales.csv.'
+      },
+      {
+        id: 'retail-sql',
+        status: 'planned',
+        category: 'SQL',
+        title: 'Retail Sales & Margin Analysis',
+        subtitle: 'Planned Learning Project • PostgreSQL / SQL Server',
+        tags: ['SQL', 'CTEs', 'Window Functions'],
+        repoUrl: '',
+        problem: 'Practice writing clean SQL queries to identify top-performing products, monthly revenue trends, and regional profit margins from a relational sales database.',
+        approach: 'Will use joins, CTEs, and window functions to clean data, calculate running totals, and export structured summary tables.',
+        findings: [],
+        rec: '',
+        chartType: null
       },
       {
         id: 'sales-powerbi',
+        status: 'planned',
         category: 'Power BI',
-        title: 'Executive Sales Operations Dashboard',
-        subtitle: 'Template Case Study • Power BI & DAX',
+        title: 'Interactive Sales KPI Dashboard',
+        subtitle: 'Planned Learning Project • Power BI & DAX',
         tags: ['Power BI', 'DAX', 'Data Modeling'],
-        problem: 'Leadership relied on static weekly spreadsheets to monitor sales targets, order fulfillment delays, and customer retention.',
-        approach: 'Modeled a star schema connecting Orders, Customers, Products, and Calendar tables, then created DAX measures for YoY growth, churn, and average order value.',
-        findings: [
-          'Illustrative template: Seasonal demand peaks correlated with longer fulfillment times.',
-          'Illustrative template: Repeat customers drove substantially higher average order value.',
-          'Illustrative template: Two product lines carried disproportionate return rates.'
-        ],
-        rec: 'Automate weekly refreshes, add regional SLA alerts for fulfillment delays, and prioritize retention campaigns for second-time buyers.',
-        chartType: 'line',
-        chartLabels: ['Q1', 'Q2', 'Q3', 'Q4'],
-        chartLabel: 'Illustrative Revenue Index',
-        chartData: [100, 114, 128, 146]
+        repoUrl: '',
+        problem: 'Build an interactive executive dashboard that tracks revenue, gross profit, category mix, and regional performance with slicers.',
+        approach: 'Will model a star schema and write core DAX measures for total revenue, profit margin %, and month-over-month change.',
+        findings: [],
+        rec: '',
+        chartType: null
       },
       {
         id: 'customer-python',
+        status: 'planned',
         category: 'Python',
-        title: 'Customer Segmentation & Retention EDA',
-        subtitle: 'Template Case Study • Python (Pandas & Matplotlib)',
+        title: 'Exploratory Data Analysis Notebook',
+        subtitle: 'Planned Learning Project • Python (Pandas & Matplotlib)',
         tags: ['Python', 'Pandas', 'EDA'],
-        problem: 'Marketing sent identical promotional emails to the entire customer base, resulting in uneven open rates and wasted spend.',
-        approach: 'Performed exploratory data analysis in Jupyter, handled missing values and outliers, and grouped buyers using RFM (Recency, Frequency, Monetary) scoring.',
-        findings: [
-          'Illustrative template: High-value loyalists represent a small share of accounts but large share of revenue.',
-          'Illustrative template: An "at-risk" cohort showed declining purchase frequency over 60+ days.',
-          'Illustrative template: New signups need faster onboarding within the first two weeks.'
-        ],
-        rec: 'Launch tailored win-back offers for at-risk customers and VIP perks for top-tier buyers instead of blanket campaigns.',
-        chartType: 'doughnut',
-        chartLabels: ['Champions', 'Loyal', 'At-Risk', 'New'],
-        chartLabel: 'Customer Share %',
-        chartData: [18, 32, 26, 24]
-      },
-      {
-        id: 'budget-excel',
-        category: 'Excel',
-        title: 'Coffee Shop Sales & Margin Analysis (Excel)',
-        subtitle: 'Completed Practice Project • Simulated 120-Order Dataset (Q4 2026)',
-        tags: ['Excel', 'Formulas', 'Charts'],
-        problem: 'Analyze Q4 2026 sales across Blue Area, F-7 Markaz, and DHA Phase 2 branches to identify top performers, category margins, and discount impact.',
-        approach: 'Added live calculated columns (net revenue, cost, gross profit, margin %) on 120 orders, then built KPI summary tables using COUNTIF, SUMIF, AVERAGEIF, and bar charts.',
-        findings: [
-          'Overall Q4: 120 orders (213 units) generated PKR 91,258 net revenue and PKR 53,603 gross profit (58.7% margin).',
-          'Top branch: Blue Area led with PKR 22,475 profit (48 orders), F-7 Markaz earned PKR 18,342 (42 orders, 60.0% margin), and DHA Phase 2 earned PKR 12,786 (30 orders).',
-          'Category & discounts: Tea led margin (66.5%), while Bakery was lowest (47.8%)—and dropped to 45.7% at DHA Phase 2 with a 10.0% avg discount.'
-        ],
-        rec: 'Cap standalone Bakery discounts by bundling with high-margin Coffee or Tea, test targeted promotions at DHA Phase 2, and track gross profit alongside revenue.',
-        chartType: 'bar',
-        chartLabels: ['Blue Area', 'F-7 Markaz', 'DHA Phase 2'],
-        chartLabel: 'Gross Profit (PKR)',
-        chartData: [22475, 18342, 12786]
+        repoUrl: '',
+        problem: 'Practice cleaning real-world CSV data, handling missing values, summarizing distributions, and visualizing patterns in a Jupyter notebook.',
+        approach: 'Will use Pandas for transformation and Matplotlib/Seaborn to produce clear, documented charts.',
+        findings: [],
+        rec: '',
+        chartType: null
       }
     ];
 
-    const checklistItems = [
-      { id: 'c1', title: 'Create or sign into your real GitHub account', desc: 'Pick a clean, professional username (e.g., firstname-data or firstnamelastname).' },
-      { id: 'c2', title: 'Set up your GitHub Profile README', desc: 'Create a public repository named exactly like your username and paste the README.md above.' },
-      { id: 'c3', title: 'Personalize & download index.html', desc: 'Click Customize, enter your real details, and click Download index.html.' },
-      { id: 'c4', title: 'Replace sample projects with your real work', desc: 'Add your real SQL, Excel, Python, or Power BI repos with screenshots and clear READMEs.' },
-      { id: 'c5', title: 'Publish free on GitHub Pages', desc: 'Create a public repo named <your-username>.github.io, upload index.html, and enable Pages under Settings → Pages.' },
-      { id: 'c6', title: 'Submit both real links to Ilsa Qadri', desc: 'Test both URLs in an incognito tab first, then paste your GitHub profile and live portfolio links into the assignment submission.' }
-    ];
-
-    let profile = { ...defaultProfile };
     let activeFilter = 'All';
-    let checkedState = {};
-    let radarChart = null;
+    let heroChart = null;
     let modalChart = null;
 
-    function loadSavedState() {
-      try {
-        const savedProfile = localStorage.getItem('da_portfolio_profile');
-        if (savedProfile) profile = { ...defaultProfile, ...JSON.parse(savedProfile) };
-        const savedChecks = localStorage.getItem('da_portfolio_checks');
-        if (savedChecks) checkedState = JSON.parse(savedChecks);
-      } catch (e) {}
-    }
-
-    function saveState() {
-      try {
-        localStorage.setItem('da_portfolio_profile', JSON.stringify(profile));
-        localStorage.setItem('da_portfolio_checks', JSON.stringify(checkedState));
-      } catch (e) {}
-    }
-
-    function getInitials(name) {
-      const cleaned = name.replace(/[\[\]]/g, '').trim();
-      if (!cleaned || cleaned.toLowerCase() === 'your name') return 'DA';
-      const parts = cleaned.split(/\s+/);
-      return parts.slice(0, 2).map(p => p[0].toUpperCase()).join('');
-    }
-
-    function cleanUsername(u) {
-      const c = (u || '').trim().replace(/^@/, '');
-      return c || '[your-username]';
-    }
-
-    function isPlaceholderUser(u) {
-      return !u || u.includes('[');
-    }
-
-    function showToast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.classList.remove('hidden');
-      t.classList.add('toast-enter');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => {
-        t.classList.add('hidden');
-      }, 2600);
-    }
-
-    function copyText(text, successMsg) {
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
-      } else {
-        fallbackCopy(text, successMsg);
-      }
-    }
-
-    function fallbackCopy(text, successMsg) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); showToast(successMsg); } catch (e) { showToast('Copy failed — select manually'); }
-      document.body.removeChild(ta);
-    }
-
-    function renderProfile() {
-      const user = cleanUsername(profile.username);
-      const ghUrl = isPlaceholderUser(user) ? 'https://github.com/' : `https://github.com/${user}`;
-      const portfolioUrl = isPlaceholderUser(user) ? 'https://[your-username].github.io/' : `https://${user}.github.io/`;
-      const ghDisplay = isPlaceholderUser(user) ? 'https://github.com/[your-username]' : `https://github.com/${user}`;
-
-      document.getElementById('nav-initials').textContent = getInitials(profile.name);
-      document.getElementById('nav-name').textContent = profile.name;
-      document.getElementById('hero-name').textContent = profile.name;
-      document.getElementById('hero-bio').textContent = profile.bio;
-      document.getElementById('hero-location').textContent = profile.location;
-      document.getElementById('hero-email').textContent = profile.email === 'your.email@example.com' ? '[your.email@example.com]' : profile.email;
-      document.getElementById('hero-email-link').href = `mailto:${profile.email}`;
-      document.getElementById('hero-github-link').href = ghUrl;
-      document.getElementById('hero-github-label').textContent = `github.com/${user}`;
-      document.getElementById('footer-name').textContent = profile.name;
-      document.getElementById('footer-github').href = ghUrl;
-      document.getElementById('footer-linkedin').href = profile.linkedin || 'https://www.linkedin.com/';
-      document.getElementById('footer-email').href = `mailto:${profile.email}`;
-      document.getElementById('sub-github-url').textContent = ghDisplay;
-      document.getElementById('sub-portfolio-url').textContent = portfolioUrl;
-      document.getElementById('readme-path').textContent = `${user}/${user}/README.md`;
-
-      const readme = `# Hi, I'm ${profile.name}
-
-**Aspiring Data Analyst** | Based in ${profile.location}
-
-I analyze messy real-world datasets using **SQL, Excel, Python, and Power BI / Tableau** to uncover clear, actionable business insights.
-
----
-
-### Core Skills
-- **Querying & Databases:** SQL (Joins, CTEs, Window Functions, PostgreSQL / MySQL)
-- **Spreadsheets:** Microsoft Excel (Power Query, Pivot Tables, XLOOKUP, Dashboards)
-- **BI & Visualization:** Power BI (DAX, Star Schema), Tableau
-- **Programming:** Python (Pandas, NumPy, Matplotlib, Seaborn)
-
-### Featured Portfolio Projects
-1. **[Retail Sales & Margin Analysis (SQL)](${ghDisplay})** — Identified margin drivers using CTEs and window functions. *(Replace with your real repo link)*
-2. **[Executive Sales Operations Dashboard (Power BI)](${ghDisplay})** — Interactive KPI tracker modeled on a star schema. *(Replace with your real repo link)*
-3. **[Customer Segmentation & Retention EDA (Python)](${ghDisplay})** — RFM segmentation workflow in Jupyter Notebook. *(Replace with your real repo link)*
-1. **[Coffee Shop Sales & Margin Analysis (Excel)](${ghDisplay}/coffee-shop-sales-analysis)** — Q4 2026 simulated 120-order analysis using live formulas, KPI summary tables, and charts (PKR 91,258 net revenue, 58.7% margin).
-
-### Connect With Me
-- Portfolio Website: ${portfolioUrl}
-- LinkedIn: ${profile.linkedin}
-- Email: ${profile.email}
-`;
-      document.getElementById('readme-preview').textContent = readme;
-    }
-
-    function renderProjects() {
-      const grid = document.getElementById('projects-grid');
-      const filtered = activeFilter === 'All' ? projects : projects.filter(p => p.category === activeFilter);
-      grid.innerHTML = filtered.map(p => `
-        <article class="card-hover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">${p.category}</span>
-              <span class="text-[11px] font-semibold ${p.id === 'budget-excel' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}">${p.id === 'budget-excel' ? 'Completed (Practice Data)' : 'Planned / Coming Soon'}</span>
-            </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white">${p.title}</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${p.subtitle}</p>
-            <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">${p.problem}</p>
-            <div class="flex flex-wrap gap-1.5 mt-4">
-              ${p.tags.map(t => `<span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${t}</span>`).join('')}
-            </div>
-          </div>
-          <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <button type="button" data-project-id="${p.id}" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
-              <span>View Case Study</span>
-              <i data-lucide="arrow-up-right" class="w-4 h-4"></i>
-            </button>
-            <span class="text-xs text-slate-400">SQL &rarr; Insight</span>
-          </div>
-        </article>
-      `).join('');
-      if (window.lucide) lucide.createIcons();
-    }
-
-    function renderChecklist() {
-      const container = document.getElementById('checklist-container');
-      container.innerHTML = checklistItems.map((item, idx) => {
-        const done = !!checkedState[item.id];
-        return `
-          <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition-colors ${done ? 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700'}">
-            <input type="checkbox" data-check-id="${item.id}" ${done ? 'checked' : ''} class="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <div class="space-y-0.5">
-              <p class="text-sm font-semibold ${done ? 'line-through text-slate-500 dark:text-slate-400' : 'text-slate-900 dark:text-white'}">${idx + 1}. ${item.title}</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">${item.desc}</p>
-            </div>
-          </label>
-        `;
-      }).join('');
-      const doneCount = checklistItems.filter(i => checkedState[i.id]).length;
-      document.getElementById('checklist-progress-label').textContent = `${doneCount} / ${checklistItems.length} done`;
-      document.getElementById('checklist-progress-bar').style.width = `${Math.round((doneCount / checklistItems.length) * 100)}%`;
-    }
-
-    function renderSkillsChart() {
-      const ctx = document.getElementById('skillsRadarChart');
+    function renderHeroChart() {
+      const ctx = document.getElementById('heroBranchChart');
       if (!ctx || typeof Chart === 'undefined') return;
       const isDark = document.documentElement.classList.contains('dark');
-      const gridColor = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(15, 23, 42, 0.1)';
-      const textColor = isDark ? '#cbd5e1' : '#334155';
-
-      if (radarChart) radarChart.destroy();
-      radarChart = new Chart(ctx, {
-        type: 'radar',
-        data: {
-          labels: ['SQL', 'Excel', 'Power BI', 'Python', 'Storytelling', 'Git/GitHub'],
-          datasets: [{
-            label: 'Focus Level',
-            data: [85, 90, 80, 72, 84, 70],
-            fill: true,
-            backgroundColor: 'rgba(79, 70, 229, 0.2)',
-            borderColor: '#4f46e5',
-            pointBackgroundColor: '#4f46e5',
-            borderWidth: 2
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
-          scales: {
-            r: {
-              min: 0,
-              max: 100,
-              ticks: { display: false, stepSize: 25 },
-              grid: { color: gridColor },
-              angleLines: { color: gridColor },
-              pointLabels: { color: textColor, font: { size: 11, weight: '600' } }
-            }
-          }
-        }
-      });
-    }
-
-    function openProjectModal(projectId) {
-      const p = projects.find(x => x.id === projectId);
-      if (!p) return;
-      document.getElementById('modal-badge').textContent = p.id === 'budget-excel' ? `${p.category} • Completed Practice Project` : `${p.category} • Planned / Coming Soon`;
-      document.getElementById('modal-title').textContent = p.title;
-      document.getElementById('modal-subtitle').textContent = p.subtitle;
-      document.getElementById('modal-problem').textContent = p.problem;
-      document.getElementById('modal-approach').textContent = p.approach;
-      document.getElementById('modal-rec').textContent = p.rec;
-      document.getElementById('modal-findings').innerHTML = p.findings.map(f => `<li>${f}</li>`).join('');
-
-      const modal = document.getElementById('project-modal');
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-
-      const ctx = document.getElementById('modalChart');
-      if (modalChart) modalChart.destroy();
-      const isDark = document.documentElement.classList.contains('dark');
       const tickColor = isDark ? '#cbd5e1' : '#475569';
-      modalChart = new Chart(ctx, {
-        type: p.chartType,
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.15)' : 'rgba(15, 23, 42, 0.08)';
+
+      if (heroChart) heroChart.destroy();
+      heroChart = new Chart(ctx, {
+        type: 'bar',
         data: {
-          labels: p.chartLabels,
+          labels: ['Blue Area', 'F-7 Markaz', 'DHA Phase 2'],
           datasets: [{
-            label: p.chartLabel,
-            data: p.chartData,
-            backgroundColor: ['#4f46e5', '#06b6d4', '#10b981', '#f59e0b', '#6366f1', '#14b8a6'],
-            borderColor: '#4f46e5',
-            borderWidth: p.chartType === 'line' ? 2.5 : 1,
-            tension: 0.35,
-            borderRadius: p.chartType === 'bar' ? 6 : 0
+            label: 'Gross Profit (PKR)',
+            data: [22475, 18342, 12786],
+            backgroundColor: ['#4f46e5', '#6366f1', '#94a3b8'],
+            borderRadius: 8
           }]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
-            legend: { labels: { color: tickColor, font: { size: 11 } } }
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (c) => `PKR ${c.raw.toLocaleString()}`
+              }
+            }
           },
-          scales: p.chartType === 'doughnut' ? {} : {
-            x: { ticks: { color: tickColor }, grid: { display: false } },
-            y: { ticks: { color: tickColor }, grid: { color: isDark ? 'rgba(148,163,184,0.15)' : 'rgba(15,23,42,0.08)' } }
+          scales: {
+            x: { ticks: { color: tickColor, font: { size: 11, weight: '600' } }, grid: { display: false } },
+            y: {
+              ticks: {
+                color: tickColor,
+                font: { size: 11 },
+                callback: (v) => `${v / 1000}k`
+              },
+              grid: { color: gridColor }
+            }
           }
         }
       });
+    }
+
+    function renderProjects() {
+      const grid = document.getElementById('projects-grid');
+      const filtered = activeFilter === 'All' ? projects : projects.filter(p => p.category === activeFilter);
+      grid.innerHTML = filtered.map(p => {
+        const isDone = p.status === 'completed';
+        return `
+          <article class="card-hover rounded-2xl border ${isDone ? 'border-indigo-200 dark:border-indigo-800/80' : 'border-slate-200 dark:border-slate-800'} bg-white dark:bg-slate-900 p-6 flex flex-col justify-between shadow-sm">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">${p.category}</span>
+                <span class="text-[11px] font-semibold ${isDone ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}">${isDone ? 'Completed' : 'Coming Soon'}</span>
+              </div>
+              <h3 class="text-lg font-bold text-slate-900 dark:text-white">${p.title}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${p.subtitle}</p>
+              <p class="text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">${p.problem}</p>
+              <div class="flex flex-wrap gap-1.5 mt-4">
+                ${p.tags.map(t => `<span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${t}</span>`).join('')}
+              </div>
+            </div>
+            <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <button type="button" data-project-id="${p.id}" class="open-project-btn inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                <span>${isDone ? 'View Case Study' : 'View Plan'}</span>
+                <i data-lucide="arrow-up-right" class="w-4 h-4"></i>
+              </button>
+              ${isDone
+                ? `<a href="${p.repoUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400"><i data-lucide="github" class="w-3.5 h-3.5"></i><span>Repo</span></a>`
+                : `<span class="text-xs text-slate-400">Next up</span>`}
+            </div>
+          </article>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function openProjectModal(projectId) {
+      const p = projects.find(x => x.id === projectId);
+      if (!p) return;
+      const isDone = p.status === 'completed';
+
+      const badge = document.getElementById('modal-badge');
+      badge.textContent = isDone ? `${p.category} • Completed Practice Project` : `${p.category} • Planned Learning Project`;
+      badge.className = `inline-block text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${isDone ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'}`;
+
+      document.getElementById('modal-title').textContent = p.title;
+      document.getElementById('modal-subtitle').textContent = p.subtitle;
+      document.getElementById('modal-problem').textContent = p.problem;
+      document.getElementById('modal-approach').textContent = p.approach;
+
+      const chartWrap = document.getElementById('modal-chart-wrap');
+      const chartNote = document.getElementById('modal-chart-note');
+      const findingsWrap = document.getElementById('modal-findings-wrap');
+      const recWrap = document.getElementById('modal-rec-wrap');
+      const repoLink = document.getElementById('modal-repo-link');
+      const upcomingNote = document.getElementById('modal-upcoming-note');
+
+      if (modalChart) modalChart.destroy();
+
+      if (isDone && p.chartType) {
+        chartWrap.classList.remove('hidden');
+        chartNote.classList.remove('hidden');
+        chartNote.textContent = p.chartNote;
+        findingsWrap.classList.remove('hidden');
+        recWrap.classList.remove('hidden');
+        document.getElementById('modal-findings').innerHTML = p.findings.map(f => `<li>${f}</li>`).join('');
+        document.getElementById('modal-rec').textContent = p.rec;
+        repoLink.href = p.repoUrl;
+        repoLink.classList.remove('hidden');
+        upcomingNote.classList.add('hidden');
+
+        const ctx = document.getElementById('modalChart');
+        const isDark = document.documentElement.classList.contains('dark');
+        const tickColor = isDark ? '#cbd5e1' : '#475569';
+        modalChart = new Chart(ctx, {
+          type: p.chartType,
+          data: {
+            labels: p.chartLabels,
+            datasets: [{
+              label: p.chartLabel,
+              data: p.chartData,
+              backgroundColor: ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b'],
+              borderRadius: 6
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: tickColor, font: { size: 11 } } } },
+            scales: {
+              x: { ticks: { color: tickColor }, grid: { display: false } },
+              y: {
+                min: 0,
+                max: 80,
+                ticks: { color: tickColor, callback: (v) => `${v}%` },
+                grid: { color: isDark ? 'rgba(148,163,184,0.15)' : 'rgba(15,23,42,0.08)' }
+              }
+            }
+          }
+        });
+      } else {
+        chartWrap.classList.add('hidden');
+        chartNote.classList.add('hidden');
+        findingsWrap.classList.add('hidden');
+        recWrap.classList.add('hidden');
+        repoLink.classList.add('hidden');
+        upcomingNote.classList.remove('hidden');
+      }
+
+      const modal = document.getElementById('project-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
       if (window.lucide) lucide.createIcons();
     }
 
@@ -1685,54 +512,15 @@ I analyze messy real-world datasets using **SQL, Excel, Python, and Power BI / T
       modal.classList.remove('flex');
     }
 
-    function openCustomizer() {
-      document.getElementById('input-name').value = profile.name;
-      document.getElementById('input-github').value = profile.username;
-      document.getElementById('input-location').value = profile.location === '[Your City, Country]' ? '' : profile.location;
-      document.getElementById('input-email').value = profile.email === 'your.email@example.com' ? '' : profile.email;
-      document.getElementById('input-linkedin').value = profile.linkedin === 'https://www.linkedin.com/' ? '' : profile.linkedin;
-      document.getElementById('input-bio').value = profile.bio;
-      const modal = document.getElementById('customizer-modal');
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-    }
-
-    function closeCustomizer() {
-      const modal = document.getElementById('customizer-modal');
-      modal.classList.add('hidden');
-      modal.classList.remove('flex');
-    }
-
-    function downloadPersonalizedHtml() {
-      const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'index.html';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Downloaded index.html — ready for GitHub Pages!');
-    }
-
     document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('footer-year').textContent = new Date().getFullYear();
-      loadSavedState();
-      renderProfile();
       renderProjects();
-      renderChecklist();
-      renderSkillsChart();
+      renderHeroChart();
       if (window.lucide) lucide.createIcons();
 
       document.getElementById('theme-toggle').addEventListener('click', () => {
         document.documentElement.classList.toggle('dark');
-        renderSkillsChart();
-      });
-
-      document.getElementById('dismiss-banner').addEventListener('click', () => {
-        document.getElementById('setup-banner').classList.add('hidden');
+        renderHeroChart();
       });
 
       document.getElementById('project-filters').addEventListener('click', (e) => {
@@ -1758,56 +546,7 @@ I analyze messy real-world datasets using **SQL, Excel, Python, and Power BI / T
       document.getElementById('project-modal').addEventListener('click', (e) => {
         if (e.target.id === 'project-modal') closeProjectModal();
       });
-
-      document.getElementById('open-customizer').addEventListener('click', openCustomizer);
-      document.getElementById('close-customizer').addEventListener('click', closeCustomizer);
-      document.getElementById('customizer-modal').addEventListener('click', (e) => {
-        if (e.target.id === 'customizer-modal') closeCustomizer();
-      });
-
-      document.getElementById('customizer-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        profile.name = document.getElementById('input-name').value.trim() || defaultProfile.name;
-        profile.username = document.getElementById('input-github').value.trim().replace(/^@/, '') || defaultProfile.username;
-        profile.location = document.getElementById('input-location').value.trim() || defaultProfile.location;
-        profile.email = document.getElementById('input-email').value.trim() || defaultProfile.email;
-        profile.linkedin = document.getElementById('input-linkedin').value.trim() || defaultProfile.linkedin;
-        profile.bio = document.getElementById('input-bio').value.trim() || defaultProfile.bio;
-        saveState();
-        renderProfile();
-        closeCustomizer();
-        showToast('Portfolio & README.md updated!');
-      });
-
-      document.getElementById('reset-profile-btn').addEventListener('click', () => {
-        profile = { ...defaultProfile };
-        saveState();
-        renderProfile();
-        openCustomizer();
-        showToast('Reset to template defaults');
-      });
-
-      document.getElementById('copy-readme-btn').addEventListener('click', () => {
-        copyText(document.getElementById('readme-preview').textContent, 'README.md copied to clipboard!');
-      });
-
-      document.querySelectorAll('.copy-mini').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const target = document.getElementById(btn.dataset.copyTarget);
-          if (target) copyText(target.textContent, 'Link copied!');
-        });
-      });
-
-      document.getElementById('download-html-btn').addEventListener('click', downloadPersonalizedHtml);
-
-      document.getElementById('checklist-container').addEventListener('change', (e) => {
-        const cb = e.target;
-        if (!cb.dataset.checkId) return;
-        checkedState[cb.dataset.checkId] = cb.checked;
-        saveState();
-        renderChecklist();
-      });
     });
   </script>
-
-</body></html>
+</body>
+</html>
